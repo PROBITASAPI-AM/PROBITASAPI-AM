@@ -46,7 +46,7 @@ def get_temporal_risk_amplifier(employee_recent_reports_time, project_start_date
             if start <= report_time <= end
         )
         if count:
-            weighted_counts.append(count * weight)
+            weighted_counts.append((count * weight))
     return sum(weighted_counts) / len(weighted_counts) if weighted_counts else 0
 
 def get_risk(project_participants, project_name, project_start_date):

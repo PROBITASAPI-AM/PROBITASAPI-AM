@@ -184,9 +184,10 @@ def _validated_chat_content(response, response_schema):
     return parsed.model_dump(mode="json")
 
 def _structured_chat(operation, messages, response_schema):
-    effective_think = "low" if operation in {
+    effective_think = False if operation in {
         "report_summary",
         "construct_analysis",
+        "report_comparison",
     } else None
     options = {
         key: value

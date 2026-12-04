@@ -9,7 +9,7 @@ import httpx
 import requests
 from ollama import ResponseError as OllamaResponseError
 
-from celery import shared_task
+from celery import Task, shared_task
 from celery.exceptions import Retry
 from kombu.exceptions import EncodeError
 from kombu.serialization import dumps as kombu_dumps
@@ -58,6 +58,44 @@ class AMTaskProcessingError(Exception):
 
 class AMTaskSerializationError(AMTaskProcessingError):
     """Raised when a task result cannot be stored with Celery's JSON serializer."""
+
+
+class AMTaskSuccessTask(Task):
+    """Finalize audit metadata only after Celery has stored the task result."""
+
+    def on_success(self, retval, task_id, args, kwargs):
+        action_by_task = {
+            "AM.tasks.v1.get_report_summary_task": AuditLogModel.AuditAction.REPORT_SUMMARY,
+            "AM.tasks.v1.get_construct_analysis_task": AuditLogModel.AuditAction.CONSTRUCT_ANALYSIS,
+            "AM.tasks.v1.get_vector_embedding_task": AuditLogModel.AuditAction.REPORTS_VECTOR_EMBEDDINGS,
+            "AM.tasks.v1.get_reports_comparison_task": AuditLogModel.AuditAction.REPORTS_COMPARISON,
+            "AM.tasks.v1.get_cosine_similarity_task": AuditLogModel.AuditAction.VECTOR_COMPARISON,
+        }
+        action = action_by_task.get(self.name)
+        if action is None or not args:
+            return
+
+        try:
+            actor_type = ContentType.objects.get_for_model(SubscriberAccountsModel)
+            _write_audit_log(
+                actor_type=actor_type,
+                actor_id=str(args[0]),
+                action=action,
+                status=AuditLogModel.AuditStatus.SUCCESS,
+            )
+            _update_task_record(
+                task_id,
+                AMTaskRecord.Status.SUCCEEDED,
+                timezone.now() + timedelta(seconds=settings.AM_TASK_RESULT_TTL_SECONDS),
+            )
+            try:
+                r.publish("dashboard_event", json.dumps({"event": "dashboard.updated"}))
+            except Exception:
+                logger.exception("Unable to publish AM task success dashboard update.")
+        except Exception:
+            # Celery has already stored the result; metadata errors must not
+            # turn a successful analytical result into a failed task.
+            logger.exception("Unable to finalize successful AM task metadata.")
 
 
 def _safe_failure_metadata(exc, task_id):
@@ -209,12 +247,6 @@ def execute_audited_task(task, user_id, action, operation, task_payload_path):
             action, time.monotonic() - serialization_started_at,
         )
 
-        _write_audit_log(**audit_data, status=AuditLogModel.AuditStatus.SUCCESS)
-        _update_task_record(
-            task.request.id,
-            AMTaskRecord.Status.SUCCEEDED,
-            timezone.now() + timedelta(seconds=settings.AM_TASK_RESULT_TTL_SECONDS),
-        )
         return result
     except Exception as exc:
         request_headers = getattr(task.request, "headers", None) or {}
@@ -294,7 +326,7 @@ def execute_audited_task(task, user_id, action, operation, task_payload_path):
         )
 
 
-@shared_task(bind=True, max_retries=3)
+@shared_task(bind=True, base=AMTaskSuccessTask, max_retries=3)
 def get_report_summary_task(self, user_id, task_payload_path):
     def operation():
         payload = load_task_payload(task_payload_path)
@@ -312,7 +344,7 @@ def get_report_summary_task(self, user_id, task_payload_path):
     )
 
 
-@shared_task(bind=True, max_retries=3)
+@shared_task(bind=True, base=AMTaskSuccessTask, max_retries=3)
 def get_construct_analysis_task(self, user_id, task_payload_path):
     def operation():
         payload = load_task_payload(task_payload_path)
@@ -333,7 +365,7 @@ def get_construct_analysis_task(self, user_id, task_payload_path):
     )
 
 
-@shared_task(bind=True, max_retries=3)
+@shared_task(bind=True, base=AMTaskSuccessTask, max_retries=3)
 def get_vector_embedding_task(self, user_id, task_payload_path):
     def operation():
         payload = load_task_payload(task_payload_path)
@@ -348,7 +380,7 @@ def get_vector_embedding_task(self, user_id, task_payload_path):
     )
 
 
-@shared_task(bind=True, max_retries=3)
+@shared_task(bind=True, base=AMTaskSuccessTask, max_retries=3)
 def get_reports_comparison_task(self, user_id, task_payload_path):
     def operation():
         payload = load_task_payload(task_payload_path)
@@ -366,7 +398,7 @@ def get_reports_comparison_task(self, user_id, task_payload_path):
     )
 
 
-@shared_task(bind=True, max_retries=3)
+@shared_task(bind=True, base=AMTaskSuccessTask, max_retries=3)
 def get_cosine_similarity_task(self, user_id, task_payload_path):
     def operation():
         payload = load_task_payload(task_payload_path)

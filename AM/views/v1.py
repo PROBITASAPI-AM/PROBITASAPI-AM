@@ -11,6 +11,8 @@ from PROBITASAPI.permissions import IsAPIAdmin
 from rest_framework.response import Response
 from rest_framework import status
 from PROBITASAPI.throttles import (
+    AMTaskPollBurstThrottle,
+    AMTaskPollSustainedThrottle,
     PrimaryBurstUserRateThrottle,
     PrimarySustainedUserRateThrottle,
     SecondaryBurstThrottle,
@@ -60,6 +62,7 @@ def publish_dashboard_update():
 
 class AMTaskStatus(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_classes = [AMTaskPollBurstThrottle, AMTaskPollSustainedThrottle]
 
     def get(self, request, task_id):
         cleanup_expired_uploads()
@@ -104,9 +107,9 @@ class AMTaskStatus(APIView):
         # The database row is submission/ownership metadata; its PROCESSING
         # label can lag the worker or Redis and must not make a PENDING task
         # appear to be running.
-        if backend_state == states.STARTED:
+        if backend_state in {states.STARTED, states.RETRY}:
             response["status"] = AMTaskRecord.Status.PROCESSING
-        elif backend_state in {states.PENDING, states.RETRY}:
+        elif backend_state == states.PENDING:
             response["status"] = AMTaskRecord.Status.QUEUED
         else:
             response["status"] = AMTaskRecord.Status.FAILED
