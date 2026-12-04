@@ -36,7 +36,7 @@ def get_observation_sufficiency(report_count, thresholds=OBSERVATION_THRESHOLDS)
 
 def get_temporal_risk_amplifier(employee_recent_reports_time, project_start_date):
     window_start = project_start_date - timedelta(days=28)
-    weights = (10, 20, 30, 40)
+    weights = (1.10, 1.20, 1.30, 1.40)
     weighted_counts = []
     for week_index, weight in enumerate(weights):
         start = window_start + timedelta(days=7 * week_index)
